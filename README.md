@@ -4,7 +4,7 @@
 
 **Answer scientific claims with cited evidence — hybrid retrieval, a real IR eval on official relevance judgments, and guardrails that refuse when the evidence is weak.**
 
-[![CI](https://github.com/USER/grounded-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/USER/grounded-rag/actions/workflows/ci.yml)
+[![CI](https://github.com/mekala27-45/grounded-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/mekala27-45/grounded-rag/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 [![Typed](https://img.shields.io/badge/typed-mypy-2a6db2.svg)](http://mypy-lang.org/)
