@@ -1,0 +1,14 @@
+# Runtime deps — pinned. Verified to install as native aarch64 wheels.
+fastembed==0.8.0
+qdrant-client==1.18.0
+rank-bm25==0.2.2
+numpy==2.5.1
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+pydantic==2.9.2
+pydantic-settings==2.6.1
+pyyaml==6.0.2
+structlog==24.4.0
+prometheus-client==0.21.0
+requests==2.32.3
+httpx==0.27.2

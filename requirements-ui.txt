@@ -1,0 +1,3 @@
+# Extra deps for the Streamlit UI. Not needed for the API or eval.
+-r requirements.txt
+streamlit==1.40.2

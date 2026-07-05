@@ -1,0 +1,31 @@
+# Local stack. The API defaults to an in-memory Qdrant + stub LLM, so `up api`
+# works alone. Add qdrant/ollama for the "real" setup.
+services:
+  api:
+    build: .
+    environment:
+      GRAG_QDRANT_LOCATION: "http://qdrant:6333"
+      GRAG_LLM_PROVIDER: "stub"      # set to "ollama" to use the ollama service
+      OLLAMA_HOST: "http://ollama:11434"
+      GRAG_LOG_FORMAT: json
+    ports:
+      - "8000:8000"
+    depends_on:
+      - qdrant
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    ports:
+      - "6333:6333"
+    volumes:
+      - ./qdrant_storage:/qdrant/storage
+
+  # Optional local LLM. After `up`, pull a small model once:
+  #   docker compose exec ollama ollama pull qwen2.5:0.5b
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./ollama_data:/root/.ollama
