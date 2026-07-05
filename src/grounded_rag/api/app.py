@@ -1,0 +1,102 @@
+"""FastAPI app: /query, /query/stream (NDJSON), /health, /metrics.
+
+The pipeline is heavy to build (it downloads SciFact and embeds 5k abstracts), so
+it's built once in the lifespan. If that fails, the app still starts and /query
+returns 503 — observable and fail-safe. Tests inject a lightweight pipeline.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+
+from grounded_rag.api.schemas import ContextOut, HealthResponse, QueryRequest, QueryResponse
+from grounded_rag.config import get_config, get_settings
+from grounded_rag.logging_setup import configure_logging, get_logger
+from grounded_rag.rag.pipeline import RAGPipeline
+
+log = get_logger(__name__)
+
+QUERIES = Counter("grag_queries_total", "Queries by outcome.", ["outcome"])
+LATENCY = Histogram("grag_query_latency_seconds", "End-to-end /query latency.")
+TOP_SCORE = Histogram(
+    "grag_top_relevance",
+    "Top retrieved relevance score.",
+    buckets=(0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    try:
+        from grounded_rag.rag.pipeline import build_pipeline
+
+        app.state.pipeline = build_pipeline(get_config(), settings)
+        log.info("api.pipeline_ready")
+    except Exception as exc:
+        app.state.pipeline = None
+        log.warning("api.pipeline_unavailable", reason=str(exc))
+    yield
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="GroundedRAG", version="0.1.0", lifespan=lifespan)
+
+    def _pipeline() -> RAGPipeline:
+        pipeline: RAGPipeline | None = getattr(app.state, "pipeline", None)
+        if pipeline is None:
+            raise HTTPException(status_code=503, detail="Pipeline not ready.")
+        return pipeline
+
+    @app.get("/health", response_model=HealthResponse, tags=["ops"])
+    def health() -> HealthResponse:
+        ready = getattr(app.state, "pipeline", None) is not None
+        return HealthResponse(status="ok", pipeline_ready=ready)
+
+    @app.get("/metrics", tags=["ops"])
+    def metrics() -> Response:
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+    @app.post("/query", response_model=QueryResponse, tags=["rag"])
+    def query(req: QueryRequest) -> QueryResponse:
+        pipeline = _pipeline()
+        start = time.perf_counter()
+        result = pipeline.answer(req.question)
+        LATENCY.observe(time.perf_counter() - start)
+        QUERIES.labels(outcome="sufficient" if result.sufficient else "insufficient").inc()
+        if result.contexts:
+            TOP_SCORE.observe(max(c.score for c in result.contexts))
+        return QueryResponse(
+            question=result.question,
+            answer=result.answer,
+            sufficient=result.sufficient,
+            citations=result.citations,
+            invalid_citations=result.invalid_citations,
+            contexts=[
+                ContextOut(index=i + 1, doc_id=d.doc_id, title=d.title, score=round(d.score, 4))
+                for i, d in enumerate(result.contexts)
+            ],
+        )
+
+    @app.post("/query/stream", tags=["rag"])
+    def query_stream(req: QueryRequest) -> StreamingResponse:
+        pipeline = _pipeline()
+
+        def ndjson() -> Iterator[str]:
+            for event in pipeline.stream_events(req.question):
+                yield json.dumps(event) + "\n"
+
+        return StreamingResponse(ndjson(), media_type="application/x-ndjson")
+
+    return app
+
+
+app = create_app()

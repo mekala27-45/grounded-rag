@@ -1,0 +1,30 @@
+"""Request/response contracts for the API."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class QueryRequest(BaseModel):
+    question: str = Field(min_length=1, description="A scientific claim or question.")
+
+
+class ContextOut(BaseModel):
+    index: int
+    doc_id: str
+    title: str
+    score: float
+
+
+class QueryResponse(BaseModel):
+    question: str
+    answer: str
+    sufficient: bool
+    citations: list[int]
+    invalid_citations: list[int]
+    contexts: list[ContextOut]
+
+
+class HealthResponse(BaseModel):
+    status: str
+    pipeline_ready: bool
