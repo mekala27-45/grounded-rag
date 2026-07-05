@@ -1,0 +1,81 @@
+# Architecture & Design Decisions
+
+GroundedRAG is a retrieval-augmented generation system built around one
+conviction: **a RAG system is only as good as its retrieval, and retrieval is
+only believable if it's measured.** So the centerpiece is a real IR evaluation on
+SciFact's official relevance judgments — not a demo that "seems to work."
+
+## Pipeline
+
+```
+claim ─► hybrid retrieve ─► guardrail ─► grounded generate ─► validate citations
+          (dense + BM25)     (evidence?)   (LLM, [n] cites)     (no hallucinated refs)
+```
+
+Each stage is an independently testable module; the LLM is a swappable protocol.
+
+## Key decisions
+
+### 1. Retrieval is hybrid (dense + BM25), fused with RRF
+Dense embeddings (bge-small, 384-d, via fastembed/ONNX) capture *meaning*; BM25
+captures *exact terms* (gene names, acronyms, negations) that dense models blur.
+[Reciprocal Rank Fusion](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf)
+combines the two rankings without having to calibrate their incomparable score
+scales:
+
+    fused(d) = Σ_rankers 1 / (rrf_k + rank_r(d))
+
+The ablation of `use_bm25` in `config.yaml` lets you measure the hybrid lift.
+
+### 2. Evaluation uses official qrels — real IR metrics
+SciFact ships human relevance judgments. `eval/ir_metrics.py` implements nDCG@k,
+Recall@k, Precision@k, and MRR from scratch and averages them over all 300 judged
+test queries. These are the numbers in the README, reproducible with `make eval`.
+Implementing the metrics directly (rather than importing `pytrec_eval`) keeps them
+auditable and unit-tested against known cases.
+
+### 3. The vector store is real (Qdrant), but runs in-process by default
+`":memory:"` Qdrant makes the whole thing reproducible with zero infrastructure
+and keeps tests offline; point it at a Qdrant server (see `docker-compose.yml`)
+for persistence and scale. Same code path.
+
+### 4. Two guardrails, both deterministic
+- **Insufficient-evidence refusal.** If the top retrieved relevance is below a
+  threshold, the system refuses instead of hallucinating an answer.
+- **Citation validation.** The model is asked to cite `[n]`; we parse those and
+  flag any that point past the number of provided contexts — catching invented
+  references. Both are unit-tested.
+
+### 5. The LLM is a pluggable protocol
+`LLMClient` has three implementations: a **deterministic stub** (extractive, used
+in tests and no-key demos), **Ollama** (local, no API key), and an
+**OpenAI-compatible** client. Every provider builds the *same* grounded prompt
+(`llm/base.py`), so swapping models changes nothing about grounding or citations.
+The stub is why the entire test suite runs offline and CI stays green without a
+model download or API key.
+
+### 6. Streaming as first-class
+`pipeline.stream_events()` yields typed events — retrieved `contexts` first, then
+answer `token`s, then a `done` summary with validated citations. The API relays
+them as NDJSON so a UI can render evidence immediately and stream the answer.
+
+## Offline embeddings for tests
+
+`HashingEmbedder` is a deterministic bag-of-words embedder used only in tests: it
+produces *meaningful* cosine similarity (shared tokens ⇒ higher similarity) with
+no model download, so retrieval/pipeline tests are real yet hermetic. Production
+uses `FastEmbedEmbedder` (ONNX, CPU).
+
+## Observability
+
+Structured logs (structlog) plus Prometheus metrics at `/metrics`: query counter
+by outcome (sufficient/insufficient), latency histogram, and a histogram of top
+relevance scores — a label-free signal of retrieval health in production.
+
+## Deliberate non-goals
+
+- No chunking pipeline — SciFact abstracts are already passage-sized. Long-document
+  chunking is the obvious extension.
+- No reranker (cross-encoder) yet — a natural next lever on nDCG (see INTERVIEW.md).
+- No LLM-as-judge faithfulness metric — retrieval quality is measured objectively
+  against qrels; answer faithfulness would need a judge model.

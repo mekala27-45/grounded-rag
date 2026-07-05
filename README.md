@@ -1,0 +1,142 @@
+<div align="center">
+
+# 🔬 GroundedRAG
+
+**Answer scientific claims with cited evidence — hybrid retrieval, a real IR eval on official relevance judgments, and guardrails that refuse when the evidence is weak.**
+
+[![CI](https://github.com/USER/grounded-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/USER/grounded-rag/actions/workflows/ci.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
+[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Typed](https://img.shields.io/badge/typed-mypy-2a6db2.svg)](http://mypy-lang.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+</div>
+
+> **The wow:** most RAG demos assert "it works." This one **proves its retrieval** — hybrid dense+BM25 fusion, evaluated on **SciFact's official human relevance judgments** with nDCG / Recall / MRR — then grounds answers in citations, **refuses when evidence is too weak**, and **flags any citation the model invents**. The whole test suite runs offline; the LLM is pluggable (stub / Ollama / OpenAI).
+
+---
+
+## What it does
+
+Ask a scientific claim → it retrieves supporting abstracts from a 5,183-document
+corpus, generates an answer **grounded in that evidence with inline `[n]`
+citations**, and shows you the sources with relevance scores. If nothing relevant
+is found, it says so instead of making something up.
+
+## Why it's more than a wrapper around an API
+
+- **Hybrid retrieval.** Dense embeddings (bge-small, ONNX/CPU) for meaning + BM25
+  for exact terms, fused with **Reciprocal Rank Fusion** — no score-scale hacking.
+- **Measured, not asserted.** A from-scratch IR eval (nDCG@k, Recall@k, MRR) over
+  **300 judged SciFact queries** using the official qrels. `make eval` reproduces it.
+- **Guardrails.** Refuses on low retrieval relevance; validates the model's
+  citations and flags hallucinated references. Both unit-tested.
+- **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
+  Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 20 offline tests, Docker.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Q[claim] --> R{hybrid retrieve}
+    R -->|dense| D[Qdrant · bge-small]
+    R -->|lexical| B[BM25]
+    D --> F[RRF fusion]
+    B --> F
+    F --> G{enough evidence?}
+    G -- no --> X[refuse: insufficient evidence]
+    G -- yes --> L[LLM · grounded prompt]
+    L --> C[validate citations]
+    C --> A[answer + sources]
+```
+
+See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the reasoning.
+
+## Results — real IR metrics on SciFact
+
+Corpus: **5,183 abstracts**, evaluated on the **300 judged test claims** with the
+official relevance judgments. Retrieval: dense (bge-small-en-v1.5) + BM25, RRF-fused.
+
+| Metric | @1 | @3 | @5 | @10 |
+|---|---:|---:|---:|---:|
+| **nDCG** | 0.600 | 0.664 | 0.687 | **0.720** |
+| **Recall** | 0.577 | 0.705 | 0.760 | **0.858** |
+| Precision | 0.600 | 0.253 | 0.166 | 0.095 |
+
+**MRR = 0.682** over 300 judged queries.
+
+**How to read it:** an **nDCG@10 of 0.72** and **Recall@10 of 0.86** mean the
+supporting abstract is usually near the top and almost always within the first ten
+— competitive with strong published SciFact baselines for a small CPU embedder
+fused with BM25. Precision drops with *k* by construction: most SciFact claims have
+only 1–2 relevant abstracts, so recall (not precision-at-large-*k*) is the
+meaningful ceiling.
+
+*Every number is produced by `make eval` and written to `reports/retrieval_eval.json`.*
+
+## Quickstart
+
+No Python? **Everything runs in Docker.**
+
+```bash
+# Reproduce the retrieval evaluation (downloads SciFact, embeds the corpus):
+docker build -t grounded-rag .
+docker run --rm -v "$PWD":/app grounded-rag python -m grounded_rag.scripts_entry eval
+
+# Serve the API (in-memory Qdrant + stub LLM by default):
+docker compose up api
+#   POST http://localhost:8000/query  {"question": "..."}
+```
+
+With Python 3.12:
+
+```bash
+make setup
+make eval            # the headline retrieval metrics
+make serve           # FastAPI on :8000  (/query, /query/stream, /health, /metrics)
+make ui              # Streamlit demo (needs requirements-ui.txt)
+```
+
+### Use a real LLM (optional)
+
+```bash
+# Local, no API key:
+docker compose --profile ollama up -d ollama
+docker compose exec ollama ollama pull qwen2.5:0.5b
+export GRAG_LLM_PROVIDER=ollama
+# or hosted:
+export GRAG_LLM_PROVIDER=openai OPENAI_API_KEY=sk-...
+```
+
+### Query
+
+```bash
+curl -s localhost:8000/query -H 'Content-Type: application/json' \
+  -d '{"question":"Vitamin D supplementation reduces respiratory infection risk."}'
+# -> {"answer":"... [1] ... [2]", "sufficient":true, "citations":[1,2], "contexts":[...]}
+```
+
+## Project layout
+
+```
+src/grounded_rag/
+  data/scifact.py       download + verify + parse (corpus/queries/qrels)
+  index/                embeddings (fastembed + offline hashing), Qdrant, BM25
+  retrieval/retriever.py  hybrid dense+BM25 with RRF
+  eval/ir_metrics.py    nDCG@k, Recall@k, Precision@k, MRR (from scratch)
+  llm/                  base protocol + stub / ollama / openai
+  rag/                  pipeline + guardrails (refuse + citation validation)
+  api/app.py            FastAPI: /query, /query/stream, /health, /metrics
+ui/streamlit_app.py     styled demo
+tests/                  20 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+```
+
+## Tech stack
+
+Python 3.12 · fastembed (ONNX) · Qdrant · rank-bm25 · FastAPI · Pydantic v2 · structlog · Prometheus · Streamlit · pytest · Docker
+
+## Data & license
+
+SciFact (Wadden et al., 2020), packaged by BEIR (Thakur et al., 2021). The loader
+pins the archive's SHA-256. Code under the [MIT License](LICENSE).
