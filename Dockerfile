@@ -21,7 +21,6 @@ COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app/src ./src
 COPY pyproject.toml Makefile README.md ./
 COPY config ./config
-COPY scripts ./scripts
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser /app
 USER appuser
 EXPOSE 8000
