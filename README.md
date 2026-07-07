@@ -10,6 +10,8 @@
 [![Typed](https://img.shields.io/badge/typed-mypy-2a6db2.svg)](http://mypy-lang.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
+### ▶️ [**Live demo — Hugging Face Spaces**](https://huggingface.co/spaces/mekalaajayk/grounded-rag)
+
 </div>
 
 > **The wow:** most RAG demos assert "it works." This one **proves its retrieval** — hybrid dense+BM25 fusion, evaluated on **SciFact's official human relevance judgments** with nDCG / Recall / MRR — then grounds answers in citations, **refuses when evidence is too weak**, and **flags any citation the model invents**. The whole test suite runs offline; the LLM is pluggable (stub / Ollama / OpenAI).
