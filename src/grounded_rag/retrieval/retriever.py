@@ -42,22 +42,55 @@ class HybridRetriever:
                 fused[doc_id] = fused.get(doc_id, 0.0) + 1.0 / (self.rrf_k + rank + 1)
         return fused
 
-    def retrieve(self, query: str, top_k: int) -> list[ScoredDoc]:
+    def _search(self, query: str, top_k: int) -> tuple[dict[str, list[str]], dict[str, float]]:
+        """Dense, BM25, and fused rankings from one pass over both indexes.
+
+        Unknown doc ids (a stale vector store pointing at removed documents)
+        and duplicate hits are dropped before truncation within the candidate
+        pool, so stale entries do not eat result slots.
+        """
+        if top_k <= 0:
+            raise ValueError("top_k must be positive.")
         pool = max(top_k * 4, 40)
         qvec = self.embedder.embed([query])[0]
-        dense = self.store.search(qvec, pool)
+        dense = []
+        seen: set[str] = set()
+        for hit in self.store.search(qvec, pool):
+            if hit.doc_id in self.docs and hit.doc_id not in seen:
+                seen.add(hit.doc_id)
+                dense.append(hit)
         dense_score = {h.doc_id: h.score for h in dense}
-        rankings: list[dict[str, int]] = [{h.doc_id: r for r, h in enumerate(dense)}]
+        rank_maps: list[dict[str, int]] = [{h.doc_id: r for r, h in enumerate(dense)}]
+        rankings: dict[str, list[str]] = {"dense": [h.doc_id for h in dense[:top_k]]}
 
         if self.bm25 is not None:
-            bm = self.bm25.search(query, pool)
-            rankings.append({doc_id: r for r, (doc_id, _) in enumerate(bm)})
+            bm = []
+            seen_bm: set[str] = set()
+            for doc_id, score in self.bm25.search(query, pool):
+                if doc_id in self.docs and doc_id not in seen_bm:
+                    seen_bm.add(doc_id)
+                    bm.append((doc_id, score))
+            rank_maps.append({doc_id: r for r, (doc_id, _) in enumerate(bm)})
+            rankings["bm25"] = [doc_id for doc_id, _ in bm[:top_k]]
 
-        fused = self._rrf(rankings)
-        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)[:top_k]
+        fused = self._rrf(rank_maps)
+        ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)
+        rankings["hybrid"] = [doc_id for doc_id, _ in ranked[:top_k]]
+        return rankings, dense_score
+
+    def rankings(self, query: str, top_k: int) -> dict[str, list[str]]:
+        """Ranked doc ids per mode (dense, bm25 when enabled, hybrid).
+
+        The eval harness uses this to ablate the fusion against each half on
+        identical candidate pools, instead of rebuilding indexes per mode.
+        """
+        return self._search(query, top_k)[0]
+
+    def retrieve(self, query: str, top_k: int) -> list[ScoredDoc]:
+        rankings, dense_score = self._search(query, top_k)
 
         results: list[ScoredDoc] = []
-        for doc_id, _ in ranked:
+        for doc_id in rankings["hybrid"]:
             doc = self.docs.get(doc_id)
             if doc is None:
                 continue
@@ -72,7 +105,7 @@ class HybridRetriever:
         return results
 
     def rank_ids(self, query: str, top_k: int) -> list[str]:
-        """Just the ranked doc ids — used by the eval harness."""
+        """Just the hybrid ranked doc ids."""
         return [d.doc_id for d in self.retrieve(query, top_k)]
 
 

@@ -31,11 +31,15 @@ is found, it says so instead of making something up.
   for exact terms, fused with **Reciprocal Rank Fusion** — no score-scale hacking.
 - **Measured, not asserted.** A from-scratch IR eval (nDCG@k, Recall@k, MRR) over
   **300 judged SciFact queries** using the official qrels. `make eval` reproduces it.
+- **Ablated, with uncertainty.** One eval run scores dense-only, BM25-only, hybrid,
+  and an oracle ceiling on identical candidate pools, then compares hybrid against
+  each half with a paired bootstrap over per-query nDCG differences (seeded, so the
+  intervals reproduce exactly). A fusion lift has to beat query-to-query noise.
 - **Guardrails.** Refuses on low retrieval relevance; validates the model's
   citations and flags hallucinated references. Both unit-tested.
 - **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
   Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
-- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 20 offline tests, Docker.
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 38 offline tests, Docker.
 
 ## Architecture
 
@@ -75,7 +79,11 @@ fused with BM25. Precision drops with *k* by construction: most SciFact claims h
 only 1–2 relevant abstracts, so recall (not precision-at-large-*k*) is the
 meaningful ceiling.
 
-*Every number is produced by `make eval` and written to `reports/retrieval_eval.json`.*
+*Every number is produced by `make eval` and written to `reports/retrieval_eval.json`,
+which also holds the dense / BM25 / hybrid / oracle ablation tables and the paired
+bootstrap comparisons (mean difference, confidence interval, p-value, win/tie/loss
+counts per query) on nDCG@10. Bootstrap settings live under `eval:` in
+`config/config.yaml`.*
 
 ## Quickstart
 
@@ -127,11 +135,12 @@ src/grounded_rag/
   index/                embeddings (fastembed + offline hashing), Qdrant, BM25
   retrieval/retriever.py  hybrid dense+BM25 with RRF
   eval/ir_metrics.py    nDCG@k, Recall@k, Precision@k, MRR (from scratch)
+  eval/comparison.py    paired bootstrap ablation + oracle ceiling
   llm/                  base protocol + stub / ollama / openai
   rag/                  pipeline + guardrails (refuse + citation validation)
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
-tests/                  20 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+tests/                  38 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
 ```
 
 ## Tech stack

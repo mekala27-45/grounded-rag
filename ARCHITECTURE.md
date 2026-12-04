@@ -25,7 +25,9 @@ scales:
 
     fused(d) = Σ_rankers 1 / (rrf_k + rank_r(d))
 
-The ablation of `use_bm25` in `config.yaml` lets you measure the hybrid lift.
+The eval harness measures the hybrid lift directly: `HybridRetriever.rankings()`
+returns the dense, BM25, and fused rankings from one pass over identical candidate
+pools, so the ablation never compares runs built on different indexes.
 
 ### 2. Evaluation uses official qrels — real IR metrics
 SciFact ships human relevance judgments. `eval/ir_metrics.py` implements nDCG@k,
@@ -33,6 +35,15 @@ Recall@k, Precision@k, and MRR from scratch and averages them over all 300 judge
 test queries. These are the numbers in the README, reproducible with `make eval`.
 Implementing the metrics directly (rather than importing `pytrec_eval`) keeps them
 auditable and unit-tested against known cases.
+
+Point estimates alone cannot say whether hybrid beats either half, so
+`eval/comparison.py` adds a paired bootstrap: per-query nDCG differences between
+two runs are resampled with replacement (seeded, standard library only), giving a
+confidence interval, a sign p-value, and win/tie/loss counts. An oracle run built
+from the qrels marks the ceiling at each k, which separates retrieval headroom
+from fusion quality. Failure mode to watch: with 300 queries the interval can
+still be wide, and a non-significant gap means the fusion lift is unproven on
+this judged set, not that it is zero.
 
 ### 3. The vector store is real (Qdrant), but runs in-process by default
 `":memory:"` Qdrant makes the whole thing reproducible with zero infrastructure
