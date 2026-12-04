@@ -41,6 +41,11 @@ class RetrievalCfg(BaseModel):
 class EvalCfg(BaseModel):
     k_values: list[int]
     report_path: str
+    # Paired bootstrap for the dense / BM25 / hybrid ablation. Seeded so a
+    # report reproduces exactly; more iterations cut Monte Carlo error.
+    bootstrap_iterations: int = Field(default=10_000, ge=100)
+    bootstrap_seed: int = 42
+    bootstrap_confidence: float = Field(default=0.95, gt=0.0, lt=1.0)
 
 
 class LLMCfg(BaseModel):

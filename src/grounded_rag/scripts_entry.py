@@ -2,16 +2,25 @@
 
     python -m grounded_rag.scripts_entry eval
     python -m grounded_rag.scripts_entry index
+
+The eval is an ablation, not a single number. One pass over the judged
+queries produces dense, BM25, and hybrid rankings on identical candidate
+pools, plus an oracle ceiling from the qrels. Each mode gets the full metric
+table, and hybrid is compared against each half (and the oracle against
+hybrid) with a paired bootstrap over per-query nDCG differences, so a claimed
+fusion lift has to survive query-to-query noise.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from typing import Any
 
 from grounded_rag.config import PROJECT_ROOT, AppConfig, get_config, get_settings
 from grounded_rag.data.scifact import SciFactData, download_and_load
-from grounded_rag.eval.ir_metrics import evaluate
+from grounded_rag.eval.comparison import Run, compare_runs, oracle_run
+from grounded_rag.eval.ir_metrics import Qrels, evaluate
 from grounded_rag.index.embeddings import FastEmbedEmbedder
 from grounded_rag.logging_setup import configure_logging, get_logger
 from grounded_rag.retrieval.retriever import HybridRetriever, build_retriever
@@ -36,32 +45,122 @@ def _build() -> tuple[AppConfig, SciFactData, HybridRetriever]:
     return config, data, retriever
 
 
-def run_eval() -> dict[str, float]:
+def build_ablation_report(
+    runs: dict[str, Run],
+    qrels: dict[str, Qrels],
+    k_values: list[int],
+    *,
+    bootstrap_iterations: int = 10_000,
+    bootstrap_seed: int = 42,
+    bootstrap_confidence: float = 0.95,
+) -> dict[str, Any]:
+    """Metric tables per mode plus paired bootstrap comparisons.
+
+    ``runs`` maps mode name to ranked doc ids per query. An oracle run is
+    derived from the qrels when the caller did not supply one. Comparisons
+    use nDCG at the largest k: hybrid against dense, hybrid against BM25
+    (when present), and oracle against hybrid for the remaining headroom.
+    """
+    if "hybrid" not in runs:
+        raise ValueError("Ablation report needs a hybrid run.")
+    if not k_values or any(k <= 0 for k in k_values) or len(set(k_values)) != len(k_values):
+        raise ValueError("k_values must be nonempty, positive, and unique.")
+    max_k = max(k_values)
+    all_runs = dict(runs)
+    all_runs.setdefault("oracle", oracle_run(qrels, max_k))
+
+    modes = {mode: evaluate(run, qrels, k_values) for mode, run in all_runs.items()}
+
+    pairs = [("dense", "hybrid"), ("bm25", "hybrid"), ("hybrid", "oracle")]
+    comparisons: list[dict[str, Any]] = []
+    for baseline, candidate in pairs:
+        if baseline not in all_runs or candidate not in all_runs:
+            continue
+        entry: dict[str, Any] = compare_runs(
+            all_runs[baseline],
+            all_runs[candidate],
+            qrels,
+            k=max_k,
+            baseline=baseline,
+            candidate=candidate,
+            iterations=bootstrap_iterations,
+            seed=bootstrap_seed,
+            confidence=bootstrap_confidence,
+        ).to_dict()
+        if candidate == "oracle":
+            # The oracle is built from the scoring qrels, so it cannot lose.
+            # Its interval measures headroom across queries; the sign p-value
+            # is not a significance test and should not be read as one.
+            entry["note"] = "headroom interval; p-value is not a significance test"
+        comparisons.append(entry)
+
+    return {
+        "schema_version": 2,
+        "primary_metric": f"nDCG@{max_k}",
+        "k_values": k_values,
+        "bootstrap": {
+            "iterations": bootstrap_iterations,
+            "seed": bootstrap_seed,
+            "confidence": bootstrap_confidence,
+        },
+        "modes": modes,
+        "comparisons": comparisons,
+    }
+
+
+def run_eval() -> dict[str, Any]:
     config, data, retriever = _build()
     max_k = max(config.eval.k_values)
     queries = data.judged_queries()
 
-    run: dict[str, list[str]] = {}
+    runs: dict[str, Run] = {}
     for i, (qid, text) in enumerate(queries.items()):
-        run[qid] = retriever.rank_ids(text, max_k)
+        for mode, ranked in retriever.rankings(text, max_k).items():
+            runs.setdefault(mode, {})[qid] = ranked
         if (i + 1) % 50 == 0:
             log.info("eval.progress", done=i + 1, total=len(queries))
 
-    metrics = evaluate(run, data.qrels, config.eval.k_values)
+    report = build_ablation_report(
+        runs,
+        data.qrels,
+        config.eval.k_values,
+        bootstrap_iterations=config.eval.bootstrap_iterations,
+        bootstrap_seed=config.eval.bootstrap_seed,
+        bootstrap_confidence=config.eval.bootstrap_confidence,
+    )
     report_path = PROJECT_ROOT / config.eval.report_path
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     log.info("eval.report_written", path=str(report_path))
-    return metrics
+    return report
 
 
 def eval_main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
-    metrics = run_eval()
-    print("\n| metric | value |\n|---|---|")
-    for key, value in metrics.items():
-        print(f"| {key} | {value:.4f} |")
+    report = run_eval()
+    primary = report["primary_metric"]
+    print(f"\n| mode | {primary} | Recall@{max(report['k_values'])} | MRR | queries |")
+    print("|---|---:|---:|---:|---:|")
+    for mode, metrics in report["modes"].items():
+        recall = metrics[f"Recall@{max(report['k_values'])}"]
+        print(
+            f"| {mode} | {metrics[primary]:.4f} | {recall:.4f} | "
+            f"{metrics['MRR']:.4f} | {metrics['queries']:.0f} |"
+        )
+    print(f"\nPaired bootstrap on {primary} (candidate minus baseline):")
+    pct = round(report["bootstrap"]["confidence"] * 100)
+    print(f"| comparison | mean diff | {pct}% CI | p | W/T/L |")
+    print("|---|---:|---|---:|---|")
+    for comp in report["comparisons"]:
+        print(
+            f"| {comp['candidate']} vs {comp['baseline']} | "
+            f"{comp['mean_difference']:+.4f} | "
+            f"[{comp['ci_low']:+.4f}, {comp['ci_high']:+.4f}] | "
+            f"{comp['p_value']:.4f} | "
+            f"{comp['wins']}/{comp['ties']}/{comp['losses']} |"
+        )
+    print("Oracle row: headroom interval; its p-value is not a significance test.")
 
 
 def build_index_main() -> None:
