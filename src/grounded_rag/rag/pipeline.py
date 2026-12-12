@@ -1,4 +1,4 @@
-"""The RAG pipeline: retrieve → guardrail → grounded generate → validate cites."""
+"""The RAG pipeline: retrieve, pack to budget, guardrail, generate, validate."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from grounded_rag.config import AppConfig, Settings
-from grounded_rag.llm.base import ContextDoc, LLMClient
+from grounded_rag.llm.base import LLMClient
 from grounded_rag.logging_setup import get_logger
+from grounded_rag.rag.context_packing import PackedContext, pack_contexts
 from grounded_rag.rag.guardrails import (
     INSUFFICIENT_EVIDENCE,
     has_sufficient_evidence,
@@ -24,10 +25,16 @@ log = get_logger(__name__)
 class RAGResult:
     question: str
     answer: str
+    # The packed contexts the model saw, in citation order. Citation numbers
+    # index this list, never the wider retrieved set.
     contexts: list[ScoredDoc]
     sufficient: bool
     citations: list[int] = field(default_factory=list)
     invalid_citations: list[int] = field(default_factory=list)
+    context_tokens: int = 0
+    context_token_budget: int = 0
+    dropped_doc_ids: list[str] = field(default_factory=list)
+    truncated_doc_ids: list[str] = field(default_factory=list)
 
 
 class RAGPipeline:
@@ -36,10 +43,19 @@ class RAGPipeline:
         self.llm = llm
         self.config = config
 
-    def _contexts(self, docs: list[ScoredDoc]) -> list[ContextDoc]:
+    def _pack(self, docs: list[ScoredDoc]) -> PackedContext:
+        gen = self.config.generation
+        return pack_contexts(
+            docs,
+            gen.context_token_budget,
+            redundancy_threshold=gen.redundancy_threshold,
+        )
+
+    @staticmethod
+    def _packed_docs(packed: PackedContext) -> list[ScoredDoc]:
         return [
-            ContextDoc(index=i + 1, doc_id=d.doc_id, title=d.title, text=d.text, score=d.score)
-            for i, d in enumerate(docs)
+            ScoredDoc(doc_id=c.doc_id, title=c.title, text=c.text, score=c.score)
+            for c in packed.contexts
         ]
 
     def retrieve(self, question: str) -> list[ScoredDoc]:
@@ -47,31 +63,64 @@ class RAGPipeline:
 
     def answer(self, question: str) -> RAGResult:
         docs = self.retrieve(question)
+        packed = self._pack(docs)
+        packed_docs = self._packed_docs(packed)
         if not has_sufficient_evidence(docs, self.config.generation.min_relevance):
             log.info("rag.insufficient", question=question[:80])
-            return RAGResult(question, INSUFFICIENT_EVIDENCE, docs, sufficient=False)
-        contexts = self._contexts(docs)
-        answer = self.llm.answer(question, contexts)
-        valid, invalid = validate_citations(answer, len(contexts))
+            return RAGResult(
+                question,
+                INSUFFICIENT_EVIDENCE,
+                packed_docs,
+                False,
+                context_tokens=packed.tokens_used,
+                context_token_budget=packed.token_budget,
+                dropped_doc_ids=packed.dropped_doc_ids,
+                truncated_doc_ids=packed.truncated_doc_ids,
+            )
+        answer = self.llm.answer(question, packed.contexts)
+        valid, invalid = validate_citations(answer, len(packed.contexts))
         if invalid:
             log.warning("rag.hallucinated_citations", invalid=invalid)
-        return RAGResult(question, answer, docs, True, valid, invalid)
+        log.info(
+            "rag.packed",
+            tokens_used=packed.tokens_used,
+            token_budget=packed.token_budget,
+            dropped=len(packed.dropped_doc_ids),
+            truncated=len(packed.truncated_doc_ids),
+        )
+        return RAGResult(
+            question,
+            answer,
+            packed_docs,
+            True,
+            valid,
+            invalid,
+            context_tokens=packed.tokens_used,
+            context_token_budget=packed.token_budget,
+            dropped_doc_ids=packed.dropped_doc_ids,
+            truncated_doc_ids=packed.truncated_doc_ids,
+        )
 
     def stream_events(self, question: str) -> Iterator[dict[str, Any]]:
         """Yield typed events: contexts first, then answer tokens, then a summary."""
         docs = self.retrieve(question)
+        packed = self._pack(docs)
         yield {
             "type": "contexts",
             "contexts": [
-                {"index": i + 1, "doc_id": d.doc_id, "title": d.title, "score": round(d.score, 4)}
-                for i, d in enumerate(docs)
+                {"index": c.index, "doc_id": c.doc_id, "title": c.title, "score": round(c.score, 4)}
+                for c in packed.contexts
             ],
+            "context_tokens": packed.tokens_used,
+            "context_token_budget": packed.token_budget,
+            "dropped_doc_ids": packed.dropped_doc_ids,
+            "truncated_doc_ids": packed.truncated_doc_ids,
         }
         if not has_sufficient_evidence(docs, self.config.generation.min_relevance):
             yield {"type": "token", "text": INSUFFICIENT_EVIDENCE}
             yield {"type": "done", "sufficient": False, "citations": []}
             return
-        contexts = self._contexts(docs)
+        contexts = packed.contexts
         buffer = ""
         for piece in self.llm.stream(question, contexts):
             buffer += piece

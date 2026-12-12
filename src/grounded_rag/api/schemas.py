@@ -23,6 +23,10 @@ class QueryResponse(BaseModel):
     citations: list[int]
     invalid_citations: list[int]
     contexts: list[ContextOut]
+    context_tokens: int = 0
+    context_token_budget: int = 0
+    dropped_doc_ids: list[str] = []
+    truncated_doc_ids: list[str] = []
 
 
 class HealthResponse(BaseModel):

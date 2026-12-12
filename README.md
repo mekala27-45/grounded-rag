@@ -35,11 +35,18 @@ is found, it says so instead of making something up.
   and an oracle ceiling on identical candidate pools, then compares hybrid against
   each half with a paired bootstrap over per-query nDCG differences (seeded, so the
   intervals reproduce exactly). A fusion lift has to beat query-to-query noise.
+- **Budget-aware context packing.** The evidence block has an estimated-token
+  budget (`generation.context_token_budget`). Packing always keeps the top
+  document, then buys relevance per token with a near-duplicate discount,
+  truncates only at sentence boundaries, and remaps citation numbers to the
+  packed set. Every response reports tokens used, dropped docs, and
+  truncations, and `make eval` sweeps budgets to measure retained relevant
+  evidence against mean packed tokens on the judged queries.
 - **Guardrails.** Refuses on low retrieval relevance; validates the model's
   citations and flags hallucinated references. Both unit-tested.
 - **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
   Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
-- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 38 offline tests, Docker.
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 46 offline tests, Docker.
 
 ## Architecture
 
@@ -137,10 +144,10 @@ src/grounded_rag/
   eval/ir_metrics.py    nDCG@k, Recall@k, Precision@k, MRR (from scratch)
   eval/comparison.py    paired bootstrap ablation + oracle ceiling
   llm/                  base protocol + stub / ollama / openai
-  rag/                  pipeline + guardrails (refuse + citation validation)
+  rag/                  pipeline, context packing, guardrails (refuse + cites)
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
-tests/                  38 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+tests/                  46 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
 ```
 
 ## Tech stack

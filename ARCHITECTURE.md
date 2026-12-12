@@ -8,7 +8,7 @@ SciFact's official relevance judgments — not a demo that "seems to work."
 ## Pipeline
 
 ```
-claim ─► hybrid retrieve ─► guardrail ─► grounded generate ─► validate citations
+claim ─► hybrid retrieve ─► pack to budget ─► guardrail ─► generate ─► validate cites
           (dense + BM25)     (evidence?)   (LLM, [n] cites)     (no hallucinated refs)
 ```
 
@@ -57,7 +57,31 @@ for persistence and scale. Same code path.
   flag any that point past the number of provided contexts — catching invented
   references. Both are unit-tested.
 
-### 5. The LLM is a pluggable protocol
+### 5. Context packing is a budget decision, not a slice
+
+Retrieval ranks evidence. It does not decide what fits. Sending the first
+five full abstracts wastes tokens on near duplicates and lets one long
+abstract crowd out a second source, and the response never said what the
+model actually saw. `rag/context_packing.py` packs under an estimated-token
+budget: the top document is always kept (truncated at a sentence boundary
+when it alone exceeds the budget), later documents compete on relevance per
+token discounted by word-set overlap with packed evidence, and documents at
+or above the redundancy threshold drop as duplicates. The packed set is
+emitted in retrieval order with contiguous citation numbers, and the result
+carries tokens used, dropped doc ids, and truncations into the API response,
+the stream events, the logs, and Prometheus metrics.
+
+The token count is a deterministic word and punctuation estimate, not a
+provider tokenizer count. That is deliberate: the budget stays stable across
+providers, and a deployment that must match one provider swaps the estimator
+without touching selection. The tradeoff is measured, not asserted. The eval
+report sweeps context budgets over the judged queries and records retained
+relevant recall against mean packed tokens, which isolates packing loss from
+retrieval loss. Failure mode to watch: density selection can prefer short
+weak evidence over a long decisive abstract, which is why the top document
+is exempt and relevance carries a rank discount.
+
+### 6. The LLM is a pluggable protocol
 `LLMClient` has three implementations: a **deterministic stub** (extractive, used
 in tests and no-key demos), **Ollama** (local, no API key), and an
 **OpenAI-compatible** client. Every provider builds the *same* grounded prompt
@@ -65,7 +89,7 @@ in tests and no-key demos), **Ollama** (local, no API key), and an
 The stub is why the entire test suite runs offline and CI stays green without a
 model download or API key.
 
-### 6. Streaming as first-class
+### 7. Streaming as first-class
 `pipeline.stream_events()` yields typed events — retrieved `contexts` first, then
 answer `token`s, then a `done` summary with validated citations. The API relays
 them as NDJSON so a UI can render evidence immediately and stream the answer.
