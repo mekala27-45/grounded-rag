@@ -25,6 +25,14 @@ log = get_logger(__name__)
 
 QUERIES = Counter("grag_queries_total", "Queries by outcome.", ["outcome"])
 LATENCY = Histogram("grag_query_latency_seconds", "End-to-end /query latency.")
+CONTEXT_TOKENS = Histogram(
+    "grag_context_tokens",
+    "Estimated evidence tokens packed into the prompt.",
+    buckets=(50, 150, 300, 600, 900, 1200, 2000, 4000),
+)
+CONTEXT_DROPPED = Counter(
+    "grag_context_docs_dropped_total", "Retrieved docs dropped by context packing."
+)
 TOP_SCORE = Histogram(
     "grag_top_relevance",
     "Top retrieved relevance score.",
@@ -72,6 +80,9 @@ def create_app() -> FastAPI:
         result = pipeline.answer(req.question)
         LATENCY.observe(time.perf_counter() - start)
         QUERIES.labels(outcome="sufficient" if result.sufficient else "insufficient").inc()
+        CONTEXT_TOKENS.observe(result.context_tokens)
+        if result.dropped_doc_ids:
+            CONTEXT_DROPPED.inc(len(result.dropped_doc_ids))
         if result.contexts:
             TOP_SCORE.observe(max(c.score for c in result.contexts))
         return QueryResponse(
@@ -84,6 +95,10 @@ def create_app() -> FastAPI:
                 ContextOut(index=i + 1, doc_id=d.doc_id, title=d.title, score=round(d.score, 4))
                 for i, d in enumerate(result.contexts)
             ],
+            context_tokens=result.context_tokens,
+            context_token_budget=result.context_token_budget,
+            dropped_doc_ids=result.dropped_doc_ids,
+            truncated_doc_ids=result.truncated_doc_ids,
         )
 
     @app.post("/query/stream", tags=["rag"])

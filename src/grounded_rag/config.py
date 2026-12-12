@@ -46,6 +46,8 @@ class EvalCfg(BaseModel):
     bootstrap_iterations: int = Field(default=10_000, ge=100)
     bootstrap_seed: int = 42
     bootstrap_confidence: float = Field(default=0.95, gt=0.0, lt=1.0)
+    # Context budgets swept in the eval report, in estimated tokens.
+    context_budgets: list[int] = Field(default=[150, 300, 600, 1200])
 
 
 class LLMCfg(BaseModel):
@@ -57,7 +59,12 @@ class LLMCfg(BaseModel):
 
 class GenerationCfg(BaseModel):
     min_relevance: float
-    max_context_docs: int
+    max_context_docs: int = Field(gt=0)
+    # Estimated-token budget for the evidence block of the prompt. Packing
+    # keeps the top document, then buys relevance per token with a
+    # redundancy discount. See rag/context_packing.py.
+    context_token_budget: int = Field(default=1200, gt=0)
+    redundancy_threshold: float = Field(default=0.85, gt=0.0, le=1.0)
 
 
 class AppConfig(BaseModel):

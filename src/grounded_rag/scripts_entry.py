@@ -23,7 +23,9 @@ from grounded_rag.eval.comparison import Run, compare_runs, oracle_run
 from grounded_rag.eval.ir_metrics import Qrels, evaluate
 from grounded_rag.index.embeddings import FastEmbedEmbedder
 from grounded_rag.logging_setup import configure_logging, get_logger
+from grounded_rag.rag.context_packing import evaluate_budgets
 from grounded_rag.retrieval.retriever import HybridRetriever, build_retriever
+from grounded_rag.types import ScoredDoc
 
 log = get_logger(__name__)
 
@@ -108,6 +110,42 @@ def build_ablation_report(
     }
 
 
+def build_context_budget_report(
+    runs: dict[str, Run],
+    documents: dict[str, Any],
+    qrels: dict[str, Qrels],
+    *,
+    max_context_docs: int,
+    budgets: list[int],
+    redundancy_threshold: float,
+) -> list[dict[str, Any]]:
+    """Retained relevant evidence per context budget on the hybrid run.
+
+    Candidates are the top ``max_context_docs`` hybrid documents per query,
+    the same set production packing sees. Scores use the rank discount
+    ``1 / (rank + 1)`` because the run stores ids, not dense cosines. The
+    sweep therefore measures the packing tradeoff under retrieval order,
+    not a second retrieval system.
+    """
+    candidates: dict[str, list[ScoredDoc]] = {}
+    for qid, ranked in runs.get("hybrid", {}).items():
+        docs: list[ScoredDoc] = []
+        for rank, doc_id in enumerate(ranked[:max_context_docs]):
+            doc = documents.get(doc_id)
+            if doc is not None:
+                docs.append(
+                    ScoredDoc(
+                        doc_id=doc_id,
+                        title=doc.title,
+                        text=doc.text,
+                        score=1.0 / (rank + 1),
+                    )
+                )
+        candidates[qid] = docs
+    points = evaluate_budgets(candidates, qrels, budgets, redundancy_threshold=redundancy_threshold)
+    return [point.to_dict() for point in points]
+
+
 def run_eval() -> dict[str, Any]:
     config, data, retriever = _build()
     max_k = max(config.eval.k_values)
@@ -127,6 +165,15 @@ def run_eval() -> dict[str, Any]:
         bootstrap_iterations=config.eval.bootstrap_iterations,
         bootstrap_seed=config.eval.bootstrap_seed,
         bootstrap_confidence=config.eval.bootstrap_confidence,
+    )
+    report["schema_version"] = 3
+    report["context_budgets"] = build_context_budget_report(
+        runs,
+        {d.doc_id: d for d in data.documents},
+        data.qrels,
+        max_context_docs=config.generation.max_context_docs,
+        budgets=config.eval.context_budgets,
+        redundancy_threshold=config.generation.redundancy_threshold,
     )
     report_path = PROJECT_ROOT / config.eval.report_path
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +208,15 @@ def eval_main() -> None:
             f"{comp['wins']}/{comp['ties']}/{comp['losses']} |"
         )
     print("Oracle row: headroom interval; its p-value is not a significance test.")
+    print("\nContext budget sweep on the hybrid run (estimated tokens):")
+    print("| budget | mean tokens | retained relevant recall | queries kept | mean dropped |")
+    print("|---:|---:|---:|---:|---:|")
+    for point in report.get("context_budgets", []):
+        print(
+            f"| {point['token_budget']} | {point['mean_tokens_used']:.1f} | "
+            f"{point['retained_relevant_recall']:.4f} | "
+            f"{point['queries_with_relevant_retained']:.4f} | {point['mean_dropped']:.2f} |"
+        )
 
 
 def build_index_main() -> None:
