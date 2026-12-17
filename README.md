@@ -56,9 +56,23 @@ is found, it says so instead of making something up.
   not entailment: a faithful paraphrase with little shared vocabulary can
   be dropped, which is why the threshold is configurable and every score
   is reported.
+- **Disentangled evidence sufficiency.** Retrieval strength and evidence
+  sufficiency are separate decisions. The retrieval gate only decides
+  whether to generate: the top score must clear `generation.min_relevance`,
+  and every response reports the top score, runner-up, spread, and the
+  normalized margin over that floor. After claim verification, a
+  sufficiency score combines the claim support rate (weight 0.60),
+  citation coverage (0.25), and the retrieval margin (0.15); the answer
+  ships only when at least one claim survived and the score meets
+  `generation.sufficiency_threshold` (default 0.60). Strong retrieval with
+  mostly unsupported claims refuses, and marginal retrieval with fully
+  supported cited claims answers. The full breakdown and refusal reason
+  ship in every `/query` response and streaming `done` event, and
+  `calibrate_sufficiency_threshold` fits the cutoff on labeled
+  should-answer outcomes by best F1 instead of leaving it at the default.
 - **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
   Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
-- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 56 offline tests, Docker.
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 72 offline tests, Docker.
 
 ## Architecture
 
@@ -156,10 +170,10 @@ src/grounded_rag/
   eval/ir_metrics.py    nDCG@k, Recall@k, Precision@k, MRR (from scratch)
   eval/comparison.py    paired bootstrap ablation + oracle ceiling
   llm/                  base protocol + stub / ollama / openai
-  rag/                  pipeline, context packing, guardrails (refuse + cites)
+  rag/                  pipeline, packing, claim verification, sufficiency
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
-tests/                  56 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+tests/                  72 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
 ```
 
 ## Tech stack

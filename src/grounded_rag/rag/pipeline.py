@@ -1,4 +1,4 @@
-"""The RAG pipeline: retrieve, pack, guardrail, generate, verify, revise."""
+"""The RAG pipeline: retrieve, pack, guardrail, generate, verify, decide."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from grounded_rag.rag.guardrails import (
     has_sufficient_evidence,
     validate_citations,
 )
+from grounded_rag.rag.sufficiency import SufficiencyReport, estimate_sufficiency
 from grounded_rag.retrieval.retriever import HybridRetriever
 from grounded_rag.types import ScoredDoc
 
@@ -39,6 +40,10 @@ class RAGResult:
     claim_checks: list[ClaimCheck] = field(default_factory=list)
     dropped_claims: int = 0
     revised: bool = False
+    # Retrieval strength vs evidence sufficiency, kept separate: the
+    # retrieval gate decides whether to generate, this report decides
+    # whether the verified answer ships. See rag/sufficiency.py.
+    sufficiency: SufficiencyReport | None = None
 
 
 class RAGPipeline:
@@ -62,6 +67,15 @@ class RAGPipeline:
             for c in packed.contexts
         ]
 
+    def _sufficiency(self, docs: list[ScoredDoc], checks: list[ClaimCheck]) -> SufficiencyReport:
+        gen = self.config.generation
+        return estimate_sufficiency(
+            docs,
+            checks,
+            min_relevance=gen.min_relevance,
+            threshold=gen.sufficiency_threshold,
+        )
+
     def _verify(self, answer: str, contexts: list[ContextDoc]) -> Verification:
         return verify_answer(
             answer,
@@ -77,7 +91,13 @@ class RAGPipeline:
         packed = self._pack(docs)
         packed_docs = self._packed_docs(packed)
         if not has_sufficient_evidence(docs, self.config.generation.min_relevance):
-            log.info("rag.insufficient", question=question[:80])
+            sufficiency = self._sufficiency(docs, [])
+            log.info(
+                "rag.insufficient",
+                question=question[:80],
+                reason=sufficiency.reason,
+                top_score=sufficiency.retrieval.top_score,
+            )
             return RAGResult(
                 question,
                 INSUFFICIENT_EVIDENCE,
@@ -87,6 +107,7 @@ class RAGPipeline:
                 context_token_budget=packed.token_budget,
                 dropped_doc_ids=packed.dropped_doc_ids,
                 truncated_doc_ids=packed.truncated_doc_ids,
+                sufficiency=sufficiency,
             )
         raw_answer = self.llm.answer(question, packed.contexts)
         _valid, invalid = validate_citations(raw_answer, len(packed.contexts))
@@ -99,8 +120,19 @@ class RAGPipeline:
                 dropped=len(verification.dropped),
                 reasons=[c.reason for c in verification.dropped],
             )
-        answer = verification.answer or INSUFFICIENT_EVIDENCE
-        sufficient = bool(verification.answer)
+        sufficiency = self._sufficiency(docs, verification.checks)
+        if verification.answer and not sufficiency.sufficient:
+            log.warning(
+                "rag.sufficiency_refusal",
+                score=sufficiency.score,
+                threshold=sufficiency.threshold,
+                reason=sufficiency.reason,
+                claim_support_rate=sufficiency.claim_support_rate,
+                citation_coverage=sufficiency.citation_coverage,
+                retrieval_margin=sufficiency.retrieval.margin,
+            )
+        answer = verification.answer if sufficiency.sufficient else INSUFFICIENT_EVIDENCE
+        sufficient = sufficiency.sufficient
         log.info(
             "rag.packed",
             tokens_used=packed.tokens_used,
@@ -113,7 +145,7 @@ class RAGPipeline:
             answer,
             packed_docs,
             sufficient,
-            verification.kept_citations,
+            verification.kept_citations if sufficient else [],
             invalid,
             context_tokens=packed.tokens_used,
             context_token_budget=packed.token_budget,
@@ -122,6 +154,7 @@ class RAGPipeline:
             claim_checks=verification.checks,
             dropped_claims=len(verification.dropped),
             revised=verification.revised,
+            sufficiency=sufficiency,
         )
 
     def stream_events(self, question: str) -> Iterator[dict[str, Any]]:
@@ -141,7 +174,12 @@ class RAGPipeline:
         }
         if not has_sufficient_evidence(docs, self.config.generation.min_relevance):
             yield {"type": "token", "text": INSUFFICIENT_EVIDENCE}
-            yield {"type": "done", "sufficient": False, "citations": []}
+            yield {
+                "type": "done",
+                "sufficient": False,
+                "citations": [],
+                "sufficiency": self._sufficiency(docs, []).as_dict(),
+            }
             return
         contexts = packed.contexts
         # Buffer the full answer and verify before emitting any of it, so an
@@ -150,13 +188,15 @@ class RAGPipeline:
         buffer = "".join(self.llm.stream(question, contexts))
         _valid, invalid = validate_citations(buffer, len(contexts))
         verification = self._verify(buffer, contexts)
-        answer = verification.answer or INSUFFICIENT_EVIDENCE
+        sufficiency = self._sufficiency(docs, verification.checks)
+        answer = verification.answer if sufficiency.sufficient else INSUFFICIENT_EVIDENCE
         for piece in answer.split(" "):
             yield {"type": "token", "text": piece + " "}
         yield {
             "type": "done",
-            "sufficient": bool(verification.answer),
-            "citations": verification.kept_citations,
+            "sufficient": sufficiency.sufficient,
+            "citations": verification.kept_citations if sufficiency.sufficient else [],
+            "sufficiency": sufficiency.as_dict(),
             "invalid_citations": invalid,
             "dropped_claims": len(verification.dropped),
             "revised": verification.revised,

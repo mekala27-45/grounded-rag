@@ -68,6 +68,10 @@ class GenerationCfg(BaseModel):
     # Minimum content word overlap for a cited sentence to count as
     # supported by the documents it cites. See rag/claim_verification.py.
     claim_support_threshold: float = Field(default=0.35, gt=0.0, le=1.0)
+    # Minimum evidence sufficiency score for a verified answer to ship.
+    # Combines claim support rate, citation coverage, and retrieval margin;
+    # separate from the min_relevance retrieval gate. See rag/sufficiency.py.
+    sufficiency_threshold: float = Field(default=0.60, gt=0.0, le=1.0)
 
 
 class AppConfig(BaseModel):

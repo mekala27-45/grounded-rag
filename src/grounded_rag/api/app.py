@@ -22,6 +22,9 @@ from grounded_rag.api.schemas import (
     HealthResponse,
     QueryRequest,
     QueryResponse,
+    RetrievalStrengthOut,
+    SufficiencyOut,
+    SufficiencyWeightsOut,
 )
 from grounded_rag.config import get_config, get_settings
 from grounded_rag.logging_setup import configure_logging, get_logger
@@ -42,6 +45,12 @@ CONTEXT_DROPPED = Counter(
 CLAIMS_DROPPED = Counter(
     "grag_claims_dropped_total", "Answer claims dropped by support verification.", ["reason"]
 )
+SUFFICIENCY_SCORE = Histogram(
+    "grag_evidence_sufficiency",
+    "Evidence sufficiency score for the verified answer.",
+    buckets=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+)
+REFUSALS = Counter("grag_refusals_total", "Refusals by sufficiency reason.", ["reason"])
 TOP_SCORE = Histogram(
     "grag_top_relevance",
     "Top retrieved relevance score.",
@@ -97,6 +106,10 @@ def create_app() -> FastAPI:
                 CLAIMS_DROPPED.labels(reason=check.reason).inc()
         if result.contexts:
             TOP_SCORE.observe(max(c.score for c in result.contexts))
+        if result.sufficiency is not None:
+            SUFFICIENCY_SCORE.observe(result.sufficiency.score)
+            if not result.sufficiency.sufficient:
+                REFUSALS.labels(reason=result.sufficiency.reason).inc()
         return QueryResponse(
             question=result.question,
             answer=result.answer,
@@ -123,6 +136,30 @@ def create_app() -> FastAPI:
             ],
             dropped_claims=result.dropped_claims,
             revised=result.revised,
+            sufficiency=(
+                SufficiencyOut(
+                    score=result.sufficiency.score,
+                    threshold=result.sufficiency.threshold,
+                    sufficient=result.sufficiency.sufficient,
+                    reason=result.sufficiency.reason,
+                    claim_support_rate=result.sufficiency.claim_support_rate,
+                    citation_coverage=result.sufficiency.citation_coverage,
+                    retrieval=RetrievalStrengthOut(
+                        top_score=result.sufficiency.retrieval.top_score,
+                        runner_up_score=result.sufficiency.retrieval.runner_up_score,
+                        spread=result.sufficiency.retrieval.spread,
+                        margin=result.sufficiency.retrieval.margin,
+                        clears_floor=result.sufficiency.retrieval.clears_floor,
+                    ),
+                    weights=SufficiencyWeightsOut(
+                        claim_support=result.sufficiency.weights.claim_support,
+                        citation_coverage=result.sufficiency.weights.citation_coverage,
+                        retrieval_margin=result.sufficiency.weights.retrieval_margin,
+                    ),
+                )
+                if result.sufficiency is not None
+                else None
+            ),
         )
 
     @app.post("/query/stream", tags=["rag"])

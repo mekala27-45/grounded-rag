@@ -24,6 +24,31 @@ class ClaimCheckOut(BaseModel):
     reason: str
 
 
+class RetrievalStrengthOut(BaseModel):
+    top_score: float
+    runner_up_score: float | None
+    spread: float | None
+    margin: float
+    clears_floor: bool
+
+
+class SufficiencyWeightsOut(BaseModel):
+    claim_support: float
+    citation_coverage: float
+    retrieval_margin: float
+
+
+class SufficiencyOut(BaseModel):
+    score: float
+    threshold: float
+    sufficient: bool
+    reason: str
+    claim_support_rate: float
+    citation_coverage: float
+    retrieval: RetrievalStrengthOut
+    weights: SufficiencyWeightsOut
+
+
 class QueryResponse(BaseModel):
     question: str
     answer: str
@@ -38,6 +63,7 @@ class QueryResponse(BaseModel):
     claim_checks: list[ClaimCheckOut] = []
     dropped_claims: int = 0
     revised: bool = False
+    sufficiency: SufficiencyOut | None = None
 
 
 class HealthResponse(BaseModel):
