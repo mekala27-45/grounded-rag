@@ -44,3 +44,4 @@ generation:
   max_context_docs: 5
   context_token_budget: 1200  # estimated tokens for the evidence block
   redundancy_threshold: 0.85  # word overlap at which a doc counts as a duplicate
+  claim_support_threshold: 0.35  # min cited-evidence overlap for a claim to survive

@@ -8,8 +8,8 @@ SciFact's official relevance judgments — not a demo that "seems to work."
 ## Pipeline
 
 ```
-claim ─► hybrid retrieve ─► pack to budget ─► guardrail ─► generate ─► validate cites
-          (dense + BM25)     (evidence?)   (LLM, [n] cites)     (no hallucinated refs)
+claim ─► hybrid retrieve ─► pack to budget ─► guardrail ─► generate ─► verify claims
+          (dense + BM25)     (evidence?)   (LLM, [n] cites)     (drop unsupported)
 ```
 
 Each stage is an independently testable module; the LLM is a swappable protocol.
@@ -50,12 +50,25 @@ this judged set, not that it is zero.
 and keeps tests offline; point it at a Qdrant server (see `docker-compose.yml`)
 for persistence and scale. Same code path.
 
-### 4. Two guardrails, both deterministic
+### 4. Three guardrails, all deterministic
 - **Insufficient-evidence refusal.** If the top retrieved relevance is below a
   threshold, the system refuses instead of hallucinating an answer.
 - **Citation validation.** The model is asked to cite `[n]`; we parse those and
   flag any that point past the number of provided contexts — catching invented
-  references. Both are unit-tested.
+  references.
+- **Claim support verification.** Citation validation proves a reference
+  exists, not that it supports the sentence citing it. `rag/claim_verification.py`
+  checks each sentence against its cited documents: stemmed content word
+  overlap at or above `generation.claim_support_threshold`, every number in
+  the sentence present in the cited evidence, and no negation the evidence
+  does not carry. Unsupported and uncited sentences are dropped and reported
+  per claim with score and reason; if nothing survives, the answer becomes a
+  refusal. This is a lexical floor, not entailment. A faithful paraphrase with
+  little shared vocabulary can be dropped, so the threshold is configurable
+  and every score ships in the response, the stream summary, the logs, and a
+  Prometheus counter by drop reason. Failure mode to watch: overlap rewards
+  copying, so a model that paraphrases well needs a lower threshold than an
+  extractive one.
 
 ### 5. Context packing is a budget decision, not a slice
 
@@ -91,8 +104,10 @@ model download or API key.
 
 ### 7. Streaming as first-class
 `pipeline.stream_events()` yields typed events — retrieved `contexts` first, then
-answer `token`s, then a `done` summary with validated citations. The API relays
-them as NDJSON so a UI can render evidence immediately and stream the answer.
+answer `token`s, then a `done` summary with kept citations and per claim checks.
+Answer text is buffered and verified before any token is emitted, so an
+unsupported claim never reaches the client; contexts still stream immediately.
+The API relays the events as NDJSON.
 
 ## Offline embeddings for tests
 
@@ -113,4 +128,5 @@ relevance scores — a label-free signal of retrieval health in production.
   chunking is the obvious extension.
 - No reranker (cross-encoder) yet — a natural next lever on nDCG (see INTERVIEW.md).
 - No LLM-as-judge faithfulness metric — retrieval quality is measured objectively
-  against qrels; answer faithfulness would need a judge model.
+  against qrels, and claim support is checked deterministically. A judge model
+  would add cost and its own failure modes on top of the lexical floor.

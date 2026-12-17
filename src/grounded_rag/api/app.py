@@ -16,7 +16,13 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
-from grounded_rag.api.schemas import ContextOut, HealthResponse, QueryRequest, QueryResponse
+from grounded_rag.api.schemas import (
+    ClaimCheckOut,
+    ContextOut,
+    HealthResponse,
+    QueryRequest,
+    QueryResponse,
+)
 from grounded_rag.config import get_config, get_settings
 from grounded_rag.logging_setup import configure_logging, get_logger
 from grounded_rag.rag.pipeline import RAGPipeline
@@ -32,6 +38,9 @@ CONTEXT_TOKENS = Histogram(
 )
 CONTEXT_DROPPED = Counter(
     "grag_context_docs_dropped_total", "Retrieved docs dropped by context packing."
+)
+CLAIMS_DROPPED = Counter(
+    "grag_claims_dropped_total", "Answer claims dropped by support verification.", ["reason"]
 )
 TOP_SCORE = Histogram(
     "grag_top_relevance",
@@ -83,6 +92,9 @@ def create_app() -> FastAPI:
         CONTEXT_TOKENS.observe(result.context_tokens)
         if result.dropped_doc_ids:
             CONTEXT_DROPPED.inc(len(result.dropped_doc_ids))
+        for check in result.claim_checks:
+            if not check.supported:
+                CLAIMS_DROPPED.labels(reason=check.reason).inc()
         if result.contexts:
             TOP_SCORE.observe(max(c.score for c in result.contexts))
         return QueryResponse(
@@ -99,6 +111,18 @@ def create_app() -> FastAPI:
             context_token_budget=result.context_token_budget,
             dropped_doc_ids=result.dropped_doc_ids,
             truncated_doc_ids=result.truncated_doc_ids,
+            claim_checks=[
+                ClaimCheckOut(
+                    claim=c.claim,
+                    citations=c.citations,
+                    supported=c.supported,
+                    support_score=c.support_score,
+                    reason=c.reason,
+                )
+                for c in result.claim_checks
+            ],
+            dropped_claims=result.dropped_claims,
+            revised=result.revised,
         )
 
     @app.post("/query/stream", tags=["rag"])

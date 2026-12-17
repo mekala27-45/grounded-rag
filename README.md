@@ -44,9 +44,21 @@ is found, it says so instead of making something up.
   evidence against mean packed tokens on the judged queries.
 - **Guardrails.** Refuses on low retrieval relevance; validates the model's
   citations and flags hallucinated references. Both unit-tested.
+- **Claim support verification.** A citation that exists can still back a
+  claim the cited document never makes. Every answer sentence is checked
+  against the documents it cites: content word overlap at or above
+  `generation.claim_support_threshold`, every number present in the cited
+  evidence, and no added negation. Unsupported and uncited sentences are
+  dropped, each drop is reported with its score and reason in
+  `claim_checks`, and an answer with no supported claim left becomes a
+  refusal. Streaming verifies before emitting answer text, so an
+  unsupported claim never reaches the client. The check is a lexical floor,
+  not entailment: a faithful paraphrase with little shared vocabulary can
+  be dropped, which is why the threshold is configurable and every score
+  is reported.
 - **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
   Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
-- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 46 offline tests, Docker.
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 56 offline tests, Docker.
 
 ## Architecture
 
@@ -60,8 +72,8 @@ flowchart LR
     F --> G{enough evidence?}
     G -- no --> X[refuse: insufficient evidence]
     G -- yes --> L[LLM · grounded prompt]
-    L --> C[validate citations]
-    C --> A[answer + sources]
+    L --> C[verify claim support]
+    C --> A[revised answer + sources]
 ```
 
 See **[ARCHITECTURE.md](ARCHITECTURE.md)** for the reasoning.
@@ -147,7 +159,7 @@ src/grounded_rag/
   rag/                  pipeline, context packing, guardrails (refuse + cites)
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
-tests/                  46 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+tests/                  56 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
 ```
 
 ## Tech stack

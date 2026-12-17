@@ -65,6 +65,9 @@ class GenerationCfg(BaseModel):
     # redundancy discount. See rag/context_packing.py.
     context_token_budget: int = Field(default=1200, gt=0)
     redundancy_threshold: float = Field(default=0.85, gt=0.0, le=1.0)
+    # Minimum content word overlap for a cited sentence to count as
+    # supported by the documents it cites. See rag/claim_verification.py.
+    claim_support_threshold: float = Field(default=0.35, gt=0.0, le=1.0)
 
 
 class AppConfig(BaseModel):

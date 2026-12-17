@@ -1,4 +1,4 @@
-"""The RAG pipeline: retrieve, pack to budget, guardrail, generate, validate."""
+"""The RAG pipeline: retrieve, pack, guardrail, generate, verify, revise."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from grounded_rag.config import AppConfig, Settings
-from grounded_rag.llm.base import LLMClient
+from grounded_rag.llm.base import ContextDoc, LLMClient
 from grounded_rag.logging_setup import get_logger
+from grounded_rag.rag.claim_verification import ClaimCheck, Verification, verify_answer
 from grounded_rag.rag.context_packing import PackedContext, pack_contexts
 from grounded_rag.rag.guardrails import (
     INSUFFICIENT_EVIDENCE,
@@ -35,6 +36,9 @@ class RAGResult:
     context_token_budget: int = 0
     dropped_doc_ids: list[str] = field(default_factory=list)
     truncated_doc_ids: list[str] = field(default_factory=list)
+    claim_checks: list[ClaimCheck] = field(default_factory=list)
+    dropped_claims: int = 0
+    revised: bool = False
 
 
 class RAGPipeline:
@@ -58,6 +62,13 @@ class RAGPipeline:
             for c in packed.contexts
         ]
 
+    def _verify(self, answer: str, contexts: list[ContextDoc]) -> Verification:
+        return verify_answer(
+            answer,
+            contexts,
+            threshold=self.config.generation.claim_support_threshold,
+        )
+
     def retrieve(self, question: str) -> list[ScoredDoc]:
         return self.retriever.retrieve(question, self.config.generation.max_context_docs)
 
@@ -77,10 +88,19 @@ class RAGPipeline:
                 dropped_doc_ids=packed.dropped_doc_ids,
                 truncated_doc_ids=packed.truncated_doc_ids,
             )
-        answer = self.llm.answer(question, packed.contexts)
-        valid, invalid = validate_citations(answer, len(packed.contexts))
+        raw_answer = self.llm.answer(question, packed.contexts)
+        _valid, invalid = validate_citations(raw_answer, len(packed.contexts))
         if invalid:
             log.warning("rag.hallucinated_citations", invalid=invalid)
+        verification = self._verify(raw_answer, packed.contexts)
+        if verification.dropped:
+            log.warning(
+                "rag.claims_dropped",
+                dropped=len(verification.dropped),
+                reasons=[c.reason for c in verification.dropped],
+            )
+        answer = verification.answer or INSUFFICIENT_EVIDENCE
+        sufficient = bool(verification.answer)
         log.info(
             "rag.packed",
             tokens_used=packed.tokens_used,
@@ -92,13 +112,16 @@ class RAGPipeline:
             question,
             answer,
             packed_docs,
-            True,
-            valid,
+            sufficient,
+            verification.kept_citations,
             invalid,
             context_tokens=packed.tokens_used,
             context_token_budget=packed.token_budget,
             dropped_doc_ids=packed.dropped_doc_ids,
             truncated_doc_ids=packed.truncated_doc_ids,
+            claim_checks=verification.checks,
+            dropped_claims=len(verification.dropped),
+            revised=verification.revised,
         )
 
     def stream_events(self, question: str) -> Iterator[dict[str, Any]]:
@@ -121,12 +144,33 @@ class RAGPipeline:
             yield {"type": "done", "sufficient": False, "citations": []}
             return
         contexts = packed.contexts
-        buffer = ""
-        for piece in self.llm.stream(question, contexts):
-            buffer += piece
-            yield {"type": "token", "text": piece}
-        valid, invalid = validate_citations(buffer, len(contexts))
-        yield {"type": "done", "sufficient": True, "citations": valid, "invalid_citations": invalid}
+        # Buffer the full answer and verify before emitting any of it, so an
+        # unsupported claim never reaches the client. Contexts still stream
+        # first; answer text follows once verification has run.
+        buffer = "".join(self.llm.stream(question, contexts))
+        _valid, invalid = validate_citations(buffer, len(contexts))
+        verification = self._verify(buffer, contexts)
+        answer = verification.answer or INSUFFICIENT_EVIDENCE
+        for piece in answer.split(" "):
+            yield {"type": "token", "text": piece + " "}
+        yield {
+            "type": "done",
+            "sufficient": bool(verification.answer),
+            "citations": verification.kept_citations,
+            "invalid_citations": invalid,
+            "dropped_claims": len(verification.dropped),
+            "revised": verification.revised,
+            "claim_checks": [
+                {
+                    "claim": c.claim,
+                    "citations": c.citations,
+                    "supported": c.supported,
+                    "support_score": c.support_score,
+                    "reason": c.reason,
+                }
+                for c in verification.checks
+            ],
+        }
 
 
 def build_pipeline(config: AppConfig, settings: Settings) -> RAGPipeline:
