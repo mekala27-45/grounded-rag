@@ -16,6 +16,14 @@ class ContextOut(BaseModel):
     score: float
 
 
+class ClaimCheckOut(BaseModel):
+    claim: str
+    citations: list[int]
+    supported: bool
+    support_score: float
+    reason: str
+
+
 class QueryResponse(BaseModel):
     question: str
     answer: str
@@ -27,6 +35,9 @@ class QueryResponse(BaseModel):
     context_token_budget: int = 0
     dropped_doc_ids: list[str] = []
     truncated_doc_ids: list[str] = []
+    claim_checks: list[ClaimCheckOut] = []
+    dropped_claims: int = 0
+    revised: bool = False
 
 
 class HealthResponse(BaseModel):
