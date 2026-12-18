@@ -270,3 +270,13 @@ ranking is close to arbitrary, and queries with no results at all.
 
 Limits: difficulty is a shape signal, not a relevance label. A flagged
 query is one to inspect with judged relevance, not one proven wrong.
+
+## Source freshness
+
+Retrieval quality decays quietly when the corpus ages. Source
+freshness buckets documents by age against a freshness window, names
+the stale share, and reports median age per collection. Undated
+documents are counted apart, never treated as fresh.
+
+Limits: dates come from document metadata. A wrong published date
+reads as fresh or stale with full confidence.
