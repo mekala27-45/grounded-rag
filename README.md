@@ -260,3 +260,13 @@ answers leaning on one source are named.
 
 Limits: density counts citations, not their quality. A dense answer
 can still cite weak sources, which is what claim verification is for.
+
+## Query difficulty
+
+Aggregate retrieval metrics average easy and hard queries together.
+Query difficulty names the hard tail from result score shape: low top
+score, thin margin between first and second result, flat spread where
+ranking is close to arbitrary, and queries with no results at all.
+
+Limits: difficulty is a shape signal, not a relevance label. A flagged
+query is one to inspect with judged relevance, not one proven wrong.
