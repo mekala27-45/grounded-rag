@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass, field
 
 from grounded_rag.llm.base import ContextDoc
+from grounded_rag.rag.evidence_spans import EvidenceSpan, locate_evidence_spans
 from grounded_rag.rag.guardrails import extract_citations
 
 _WORD = re.compile(r"[a-z][a-z\-']+")
@@ -58,6 +59,9 @@ class ClaimCheck:
     support_score: float
     reason: str  # supported | uncited | invalid_citation | low_overlap |
     #              number_mismatch | negation_mismatch
+    # Best supporting sentence span per cited document, with offsets
+    # into that document text. Empty when no citation resolves.
+    evidence_spans: tuple[EvidenceSpan, ...] = ()
 
 
 @dataclass
@@ -124,26 +128,27 @@ def _check_sentence(sentence: str, by_index: dict[int, ContextDoc], threshold: f
         return ClaimCheck(sentence, citations, False, 0.0, "invalid_citation")
 
     evidence = "\n".join(f"{by_index[c].title}\n{by_index[c].text}" for c in citations)
+    spans = tuple(locate_evidence_spans(sentence, {c: by_index[c].text for c in citations}))
     claim_words = _content_words(re.sub(r"\[\d+\]", "", sentence))
     evidence_words = _content_words(evidence)
     if not claim_words:
-        return ClaimCheck(sentence, citations, False, 0.0, "low_overlap")
+        return ClaimCheck(sentence, citations, False, 0.0, "low_overlap", spans)
     score = len(claim_words & evidence_words) / len(claim_words)
 
     claim_numbers = _numbers(re.sub(r"\[\d+\]", "", sentence))
     if claim_numbers and not claim_numbers <= _numbers(evidence):
-        return ClaimCheck(sentence, citations, False, round(score, 4), "number_mismatch")
+        return ClaimCheck(sentence, citations, False, round(score, 4), "number_mismatch", spans)
 
     claim_negations = _content_words(sentence) & _NEGATIONS
     raw_claim = set(_WORD.findall(sentence.lower()))
     if (claim_negations or raw_claim & _NEGATIONS) and not (
         set(_WORD.findall(evidence.lower())) & _NEGATIONS
     ):
-        return ClaimCheck(sentence, citations, False, round(score, 4), "negation_mismatch")
+        return ClaimCheck(sentence, citations, False, round(score, 4), "negation_mismatch", spans)
 
     if score < threshold:
-        return ClaimCheck(sentence, citations, False, round(score, 4), "low_overlap")
-    return ClaimCheck(sentence, citations, True, round(score, 4), "supported")
+        return ClaimCheck(sentence, citations, False, round(score, 4), "low_overlap", spans)
+    return ClaimCheck(sentence, citations, True, round(score, 4), "supported", spans)
 
 
 def verify_answer(
