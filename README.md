@@ -205,6 +205,9 @@ dict or a short markdown report. Claims with no span are counted apart from
 the lowest coverage bucket, and shares with an empty denominator come back as
 `None` instead of a misleading zero.
 
+## Retrieval drift monitor
+
+Judged metrics say whether retrieval is good. They do not say whether it quietly changed after a corpus refresh or an embedding swap. `eval/drift.py` compares a baseline snapshot of per query results against a current one: overlap at k, a Spearman style rank correlation over shared documents, and score distribution shift as mean delta plus the paired delta over shared documents. Each query gets drift flags for low overlap, rank shift, score shift, and queries missing from or new in a snapshot, and the aggregate report renders as a dict or Markdown, worst overlap first. Means over no queries are `None`, and drift measures change rather than quality, so a flagged query is one to inspect, not an automatic failure.
 
 ## Project layout
 
@@ -218,6 +221,7 @@ src/grounded_rag/
   eval/ablation.py      grounded vs no-context answers vs verified references
   eval/citation_audit.py  invalid/unsupported/refusal rates over an eval batch
   eval/span_audit.py    evidence span coverage and weakest claims over a batch
+  eval/drift.py         baseline vs current retrieval overlap, rank, and score drift
   llm/                  base protocol + stub / ollama / openai
   rag/                  pipeline, packing, claim verification, evidence spans, sufficiency
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
