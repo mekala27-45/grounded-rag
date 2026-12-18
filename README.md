@@ -249,3 +249,14 @@ case, with the recall cost visible next to it.
 
 Limits: calibration is only as honest as the labeled set. A set drawn
 from easy questions will bless a cutoff that fails on hard ones.
+
+## Citation density
+
+Claim verification checks whether cited evidence supports each claim.
+Citation density checks whether answers cite at a sane rate: citations
+per claim and per hundred words, uncited claim share, and
+concentration on a single source. Answers below the density floor and
+answers leaning on one source are named.
+
+Limits: density counts citations, not their quality. A dense answer
+can still cite weak sources, which is what claim verification is for.
