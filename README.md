@@ -195,6 +195,17 @@ curl -s localhost:8000/query -H 'Content-Type: application/json' \
 # -> {"answer":"... [1] ... [2]", "sufficient":true, "citations":[1,2], "contexts":[...]}
 ```
 
+## Evidence span audit
+
+`eval/span_audit.py` folds the evidence spans from claim verification across a
+whole eval batch. It reports the distribution of best span coverage per claim,
+the share of supported claims resting on a strong span, number and negation
+mismatch counts at claim and span level, and the weakest claims first, as a
+dict or a short markdown report. Claims with no span are counted apart from
+the lowest coverage bucket, and shares with an empty denominator come back as
+`None` instead of a misleading zero.
+
+
 ## Project layout
 
 ```
@@ -206,6 +217,7 @@ src/grounded_rag/
   eval/comparison.py    paired bootstrap ablation + oracle ceiling
   eval/ablation.py      grounded vs no-context answers vs verified references
   eval/citation_audit.py  invalid/unsupported/refusal rates over an eval batch
+  eval/span_audit.py    evidence span coverage and weakest claims over a batch
   llm/                  base protocol + stub / ollama / openai
   rag/                  pipeline, packing, claim verification, evidence spans, sufficiency
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
