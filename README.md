@@ -81,9 +81,21 @@ is found, it says so instead of making something up.
   ship in every `/query` response and streaming `done` event, and
   `calibrate_sufficiency_threshold` fits the cutoff on labeled
   should-answer outcomes by best F1 instead of leaving it at the default.
+- **Citation audit over an eval batch.** Per-answer verification shows which
+  claims were dropped; `eval/citation_audit.py` folds a whole eval set into
+  the rates that show whether drops are accidents or a pattern: invalid
+  citation rate per marker and per claim, unsupported claim rate split by
+  drop reason, uncited rate, and a refusal summary (refused with no claims
+  drafted, no supported claims, or supported claims held back by the
+  sufficiency gate). With should-refuse labels it also reports refusal
+  precision, recall, F1, and accuracy; without labels precision stays
+  unreported instead of invented, and rates with an empty denominator are
+  `n/a`, not 0%. It reads stored claim checks only, so a finished eval run
+  can be audited without re-running retrieval or generation, and renders a
+  Markdown report with per-answer rows.
 - **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
   Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
-- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 82 offline tests, Docker.
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 94 offline tests, Docker.
 
 ## Architecture
 
@@ -181,11 +193,12 @@ src/grounded_rag/
   eval/ir_metrics.py    nDCG@k, Recall@k, Precision@k, MRR (from scratch)
   eval/comparison.py    paired bootstrap ablation + oracle ceiling
   eval/ablation.py      grounded vs no-context answers vs verified references
+  eval/citation_audit.py  invalid/unsupported/refusal rates over an eval batch
   llm/                  base protocol + stub / ollama / openai
   rag/                  pipeline, packing, claim verification, sufficiency
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
-tests/                  82 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+tests/                  94 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
 ```
 
 ## Tech stack
