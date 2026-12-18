@@ -67,6 +67,18 @@ is found, it says so instead of making something up.
   not entailment: a faithful paraphrase with little shared vocabulary can
   be dropped, which is why the threshold is configurable and every score
   is reported.
+- **Evidence span localization.** A support score says whether a claim is
+  backed somewhere in its cited documents. `rag/evidence_spans.py` says
+  where. For each cited document it picks the sentence span with the
+  highest claim content word coverage and reports exact character offsets
+  into the document text, matched and missing words, whether every claim
+  number is present in the span, and whether negation presence matches the
+  claim. Ties break deterministically toward number presence, negation
+  match, more matched words, the shorter span, then the earlier offset.
+  Each claim check now carries its spans as `evidence_spans`, so an
+  interface can highlight the exact passage behind a claim. The span is
+  evidence to inspect, not a proof of support, and it never changes a
+  verification verdict.
 - **Disentangled evidence sufficiency.** Retrieval strength and evidence
   sufficiency are separate decisions. The retrieval gate only decides
   whether to generate: the top score must clear `generation.min_relevance`,
@@ -195,7 +207,7 @@ src/grounded_rag/
   eval/ablation.py      grounded vs no-context answers vs verified references
   eval/citation_audit.py  invalid/unsupported/refusal rates over an eval batch
   llm/                  base protocol + stub / ollama / openai
-  rag/                  pipeline, packing, claim verification, sufficiency
+  rag/                  pipeline, packing, claim verification, evidence spans, sufficiency
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
 tests/                  94 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
