@@ -35,6 +35,17 @@ is found, it says so instead of making something up.
   and an oracle ceiling on identical candidate pools, then compares hybrid against
   each half with a paired bootstrap over per-query nDCG differences (seeded, so the
   intervals reproduce exactly). A fusion lift has to beat query-to-query noise.
+- **Grounded vs no-context ablation.** Retrieval metrics prove the right
+  documents rank well, not that the context improves the answer.
+  `eval/ablation.py` answers every eval question twice with the same model:
+  once through the full grounded pipeline and once with no context at all.
+  Both answers score against the same verified reference answer (content-word
+  F1, citation markers stripped, or a stricter scorer you pass in). The
+  report gives the per-question delta, win/loss/tie split, citation presence
+  per mode (any no-context citation is invalid by construction), the grounded
+  refusal rate, and a paired bootstrap over the deltas, plus a Markdown table
+  and a JSON-ready dict. Refusals and dropped claims count against the
+  grounded side, exactly as a user would experience them.
 - **Budget-aware context packing.** The evidence block has an estimated-token
   budget (`generation.context_token_budget`). Packing always keeps the top
   document, then buys relevance per token with a near-duplicate discount,
@@ -72,7 +83,7 @@ is found, it says so instead of making something up.
   should-answer outcomes by best F1 instead of leaving it at the default.
 - **Pluggable LLM + streaming.** One grounded prompt, three providers (stub /
   Ollama / OpenAI); NDJSON streaming (`contexts` → `tokens` → `done`).
-- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 72 offline tests, Docker.
+- **Typed, tested, containerized.** `mypy`, `ruff`, `black`, 82 offline tests, Docker.
 
 ## Architecture
 
@@ -169,11 +180,12 @@ src/grounded_rag/
   retrieval/retriever.py  hybrid dense+BM25 with RRF
   eval/ir_metrics.py    nDCG@k, Recall@k, Precision@k, MRR (from scratch)
   eval/comparison.py    paired bootstrap ablation + oracle ceiling
+  eval/ablation.py      grounded vs no-context answers vs verified references
   llm/                  base protocol + stub / ollama / openai
   rag/                  pipeline, packing, claim verification, sufficiency
   api/app.py            FastAPI: /query, /query/stream, /health, /metrics
 ui/streamlit_app.py     styled demo
-tests/                  72 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
+tests/                  82 offline tests (hashing embedder, in-memory Qdrant, stub LLM)
 ```
 
 ## Tech stack

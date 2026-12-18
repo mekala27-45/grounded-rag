@@ -45,6 +45,22 @@ from fusion quality. Failure mode to watch: with 300 queries the interval can
 still be wide, and a non-significant gap means the fusion lift is unproven on
 this judged set, not that it is zero.
 
+Retrieval scores still leave one question open: does the retrieved context
+actually improve the answer? `eval/ablation.py` runs a paired grounded vs
+no-context ablation. Each eval question carries a verified reference answer
+and is answered twice by the same model, once through the full pipeline and
+once with an empty context list, so only the evidence differs. Both answers
+score against the reference (content-word F1 by default, citation markers
+stripped; a stricter verified scorer can be injected). The report centers on
+the per-question delta, the win/loss/tie split, citation presence per mode,
+and the grounded refusal rate, with the same paired bootstrap over the deltas
+for uncertainty. Any citation in a no-context answer is invalid by
+construction, since it points at evidence the model never saw. Failure mode
+to watch: the lexical score rewards shared vocabulary, so a correct
+paraphrase scores low in both modes. The delta and win/loss split, not either
+raw mean, carry the conclusion, and a single-question run reports no interval
+rather than inventing one.
+
 ### 3. The vector store is real (Qdrant), but runs in-process by default
 `":memory:"` Qdrant makes the whole thing reproducible with zero infrastructure
 and keeps tests offline; point it at a Qdrant server (see `docker-compose.yml`)
