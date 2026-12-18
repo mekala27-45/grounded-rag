@@ -237,3 +237,15 @@ Python 3.12 · fastembed (ONNX) · Qdrant · rank-bm25 · FastAPI · Pydantic v2
 
 SciFact (Wadden et al., 2020), packaged by BEIR (Thakur et al., 2021). The loader
 pins the archive's SHA-256. Code under the [MIT License](LICENSE).
+
+## Refusal threshold calibration
+
+The refusal cutoff on evidence sufficiency is a number someone picked.
+Calibration sweeps that cutoff over labeled cases and reports, at each
+threshold, supported answers refused, unsupported answers let through,
+and precision, recall, and F1 of answering. The report names the best
+F1 threshold and the lowest threshold that answers no unsupported
+case, with the recall cost visible next to it.
+
+Limits: calibration is only as honest as the labeled set. A set drawn
+from easy questions will bless a cutoff that fails on hard ones.
