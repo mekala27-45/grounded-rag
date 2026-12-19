@@ -280,3 +280,13 @@ documents are counted apart, never treated as fresh.
 
 Limits: dates come from document metadata. A wrong published date
 reads as fresh or stale with full confidence.
+
+## Chunk shape
+
+Chunking choices decide what retrieval can find. Chunk shape reports
+the length distribution, the share outside a target band, and the
+longest chunks by identifier so the splitter settings behind them
+can be found.
+
+Limits: lengths are character counts. Token counts differ by
+tokenizer, and the report does not convert.
