@@ -319,3 +319,12 @@ which points at a thin corpus or a strict threshold.
 
 Limits: a question spanning collections counts under its primary
 label only.
+
+## Retrieval overlap
+
+Drift monitors compare score distributions. Overlap compares the
+actual chunks served for the same queries: Jaccard overlap per
+query, turned over queries, and identical evidence counts.
+
+Limits: chunk identity is the identifier as supplied. A reindexed
+chunk reads as turnover even when text is unchanged.
