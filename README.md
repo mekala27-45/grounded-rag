@@ -310,3 +310,12 @@ answers.
 
 Limits: the ratio is a triage signal for review, not a groundedness
 verdict.
+
+## Refusal mix
+
+A refusal rate says answers abstain. The mix says where: refusal
+rates by collection and collections refusing far above the fleet,
+which points at a thin corpus or a strict threshold.
+
+Limits: a question spanning collections counts under its primary
+label only.
