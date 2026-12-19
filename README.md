@@ -300,3 +300,13 @@ spread across collections by guess.
 
 Limits: collections are read as supplied. A mislabeled chunk moves
 its citations to the wrong collection.
+
+## Answer length and support
+
+Long answers with thin citations are where unsupported claims hide.
+Answer length folds word counts and citation counts into words per
+citation, names thin support answers, and separates long uncited
+answers.
+
+Limits: the ratio is a triage signal for review, not a groundedness
+verdict.
