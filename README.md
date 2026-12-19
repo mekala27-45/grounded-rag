@@ -290,3 +290,13 @@ can be found.
 
 Limits: lengths are character counts. Token counts differ by
 tokenizer, and the report does not convert.
+
+## Citation coverage
+
+Citation density says answers cite. Coverage by collection says
+which sources answers lean on, which collection dominates, and which
+known collections are silent. Uncited answers count apart, never
+spread across collections by guess.
+
+Limits: collections are read as supplied. A mislabeled chunk moves
+its citations to the wrong collection.
