@@ -328,3 +328,13 @@ query, turned over queries, and identical evidence counts.
 
 Limits: chunk identity is the identifier as supplied. A reindexed
 chunk reads as turnover even when text is unchanged.
+
+## Query length
+
+Short queries are ambiguous. Long queries carry constraints
+retrieval can drop. Query length buckets outcomes by word count and
+reports refusal and citation rates per bucket. Query text never
+appears.
+
+Limits: buckets are fixed word ranges. Word count is a crude proxy
+for constraint count.
