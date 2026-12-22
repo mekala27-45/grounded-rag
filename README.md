@@ -338,3 +338,12 @@ appears.
 
 Limits: buckets are fixed word ranges. Word count is a crude proxy
 for constraint count.
+
+## Source diversity
+
+An answer citing five chunks from one document is one source wearing
+five hats. Source diversity folds distinct cited documents per
+answer and names single source answers.
+
+Limits: identifiers compare as supplied. Two identifiers for one
+document read as two sources.
